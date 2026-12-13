@@ -7,6 +7,7 @@ from typing import Annotated, Any
 from mcp.server.fastmcp import FastMCP, Image
 from pydantic import Field
 
+import document_content
 import media_preview
 import transcription
 from mcp_config import resolve_host, resolve_port, resolve_transport
@@ -482,6 +483,37 @@ def download_media(message_id: str, chat_jid: str) -> dict[str, Any]:
         return {"success": True, "message": "Media downloaded successfully", "file_path": file_path}
     else:
         return {"success": False, "message": "Failed to download media"}
+
+
+@mcp.tool()
+def get_document(message_id: str, chat_jid: str) -> Any:
+    """Get a document sent in WhatsApp (PDF, Word, Excel, text, ...) as a file.
+
+    download_media only returns a local file path, which a client without
+    filesystem access cannot open. This returns the file itself as an embedded
+    resource with its MIME type: text files as text, other files as a base64
+    blob. Nothing is converted. Use view_media for photos and transcribe_audio
+    for voice notes.
+
+    Args:
+        message_id: The ID of the message containing the document
+        chat_jid: The JID of the chat containing the message
+
+    Returns:
+        The document as an embedded resource on success, otherwise a dictionary explaining why not
+    """
+    media_type, filename = document_content.stored_media_info(message_id, chat_jid)
+    if media_type == "audio":
+        return {"success": False, "message": "This message is a voice note. Use transcribe_audio."}
+
+    file_path = whatsapp_download_media(message_id, chat_jid)
+    if not file_path:
+        return {"success": False, "message": "Failed to download media"}
+
+    try:
+        return document_content.build_document_resource(file_path, chat_jid, message_id, filename)
+    except document_content.DocumentError as exc:
+        return {"success": False, "message": str(exc)}
 
 
 @mcp.tool()
