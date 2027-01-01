@@ -38,14 +38,45 @@ jobs:
       - name: Attempt merge
         id: merge
         run: |
+          # Timestamp inside the whatsmeow pseudo-version at a given ref.
+          whatsmeow_date() {
+            git show "$1:whatsapp-bridge/go.mod" |
+              sed -nE 's/.*go\.mau\.fi\/whatsmeow v[^ ]*[-.]([0-9]{14})-[0-9a-f]{12}.*/\1/p'
+          }
+
+          # Both sides bump whatsmeow often. If go.mod/go.sum are the only
+          # conflicts and upstream's whatsmeow is not older than ours, take
+          # upstream's files. An older upstream version is left for a human,
+          # because it could undo a fix made here first.
+          # Build only, no tests: the checkout holds SYNC_PAT.
+          resolve_go_deps() {
+            local ours theirs
+            if grep -vxE 'whatsapp-bridge/go\.(mod|sum)' "$RUNNER_TEMP/conflicts.txt"; then
+              return 1
+            fi
+            ours=$(whatsmeow_date HEAD)
+            theirs=$(whatsmeow_date upstream/main)
+            echo "whatsmeow: ours=$ours upstream=$theirs"
+            [[ "$ours" =~ ^[0-9]{14}$ && "$theirs" =~ ^[0-9]{14}$ ]] || return 1
+            [[ ! "$theirs" < "$ours" ]] || return 1
+            git checkout upstream/main -- whatsapp-bridge/go.mod whatsapp-bridge/go.sum &&
+              (cd whatsapp-bridge && go build -o /dev/null .) &&
+              git commit --no-edit
+          }
+
           if git merge upstream/main --no-edit; then
             echo "merged=true" >> "$GITHUB_OUTPUT"
           else
-            echo "merged=false" >> "$GITHUB_OUTPUT"
             # Capture details before the abort clears the conflict state.
             git diff --name-only --diff-filter=U > "$RUNNER_TEMP/conflicts.txt"
-            git merge --abort
-            git log --oneline HEAD..upstream/main > "$RUNNER_TEMP/pending.txt"
+            if resolve_go_deps; then
+              echo "::notice::Resolved go.mod/go.sum conflict with upstream's versions."
+              echo "merged=true" >> "$GITHUB_OUTPUT"
+            else
+              echo "merged=false" >> "$GITHUB_OUTPUT"
+              git merge --abort
+              git log --oneline HEAD..upstream/main > "$RUNNER_TEMP/pending.txt"
+            fi
           fi
 
       - name: Push if merged cleanly
@@ -114,6 +145,7 @@ jobs:
               echo "## Resolve manually"
               echo "$resolve"
               echo
+              echo "See \"Upstream sync\" in SETUP.md for how to resolve the usual conflicts."
               echo "The next clean sync closes this issue."
             } > "$RUNNER_TEMP/issue.md"
             gh issue create --title "$ISSUE_TITLE" --body-file "$RUNNER_TEMP/issue.md"

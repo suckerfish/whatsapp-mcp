@@ -121,3 +121,16 @@ Or use the Compose plugin's "Pull and recreate" button.
 ## Upstream sync
 
 A GitHub Actions workflow runs daily at 06:00 UTC to merge changes from `verygoodplugins/whatsapp-mcp` into this fork. On a merge conflict, the run fails and opens an issue titled "Upstream sync conflict". The issue lists the conflicting files, the upstream commits not yet merged, a link to the run, and the commands to resolve it manually. If that issue is already open, later conflicting runs add a comment with the new run link and the current conflicting files instead of opening a duplicate. The next clean merge closes the issue with a comment that links the successful run.
+
+If `whatsapp-bridge/go.mod` and `go.sum` are the only conflicts, the workflow takes upstream's versions, checks that the bridge builds, and pushes. It does this only when upstream's `whatsmeow` is the same age or newer. An older one still opens the issue, because it could undo a fix made in this fork first.
+
+To resolve other conflicts, merge (never rebase or cherry-pick) and use these rules:
+
+| File | Rule |
+|---|---|
+| `whatsapp-bridge/go.mod`, `go.sum` | Take the side with the newer `whatsmeow` |
+| `whatsapp-mcp-server/main.py` | Keep both sides. `get_document` and `import document_content` exist only in this fork |
+| `whatsapp-mcp-server/pyproject.toml` | Keep every entry from both sides in `py-modules` |
+| `whatsapp-mcp-server/whatsapp.py` | Check whether upstream's chat-name lookup now covers the fork's own fix |
+
+Then run the Python tests. They catch problems that Git does not, such as upstream's 400-character limit on tool descriptions.
